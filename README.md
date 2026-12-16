@@ -165,9 +165,6 @@ The RTL contains 8 deliberately planted bugs, all disabled by default. Each one 
 | `BUG_RO_INIT` | Wrong reset value at 0xA0 | Yes | Scoreboard: read data mismatch |
 | `BUG_WAIT_HANG` | PREADY stuck low | Yes | Monitor: P6 hang check |
 
-### Note: checking the stimulus, not just the result
-
-An early version constrained the address with a single weighted `dist` over the address ranges. One of those ranges was the far-unmapped space, about 4 billion addresses. The solver ignored the weights in practice, and almost every random transfer landed in that range. The test still **passed**, because the DUT correctly returned PSLVERR, but the random traffic was only exercising the error path. The scoreboard summary gave it away: 1712 error responses out of 2358 transfers. The fix was to pick a region first with `dist`, then constrain the address with implication and `solve addr_sel before addr`. After the fix the count was 737 error responses and coverage was 100%.
 
 ---
 
