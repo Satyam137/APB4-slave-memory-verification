@@ -125,12 +125,3 @@ The RTL contains 8 deliberately planted bugs, each disabled by default. Turn one
 | `BUG_ERR_WRITE` | Rejected write still changes memory | error (SB-DATA on read-back) |
 | `BUG_RO_INIT` | Wrong reset value at 0xA0 | directed, reset (SB-DATA) |
 | `BUG_WAIT_HANG` | PREADY stuck low | any test (MON-P6 hang) |
-
-Record your results (which test caught each bug, and the error message) in this table. They make good interview material.
-
-## 6. Resume entry
-
-**APB4 Slave Memory Design & Verification** | SystemVerilog, Vivado
-- Designed an APB4 slave memory with byte strobes (PSTRB), LFSR-based wait states and PSLVERR handling for read-only, privileged, unmapped and misaligned accesses
-- Built a layered class-based SystemVerilog testbench (generator, driver, monitor, scoreboard) with mailbox communication, a byte-accurate reference model and a 7-rule APB protocol checker
-- Wrote 7 tests (directed, strobe, error-injection through inheritance, back-to-back, reset-in-traffic, constrained-random) with functional coverage; detected all 8 planted RTL bugs
