@@ -44,6 +44,7 @@ class apb_env;
       begin
         wait (mon.hang_detected);
         apb_report::error("ENV", "Slave hang detected - stopping test");
+        repeat (2) @(posedge vif.PCLK);   // let the SVA checks report too
       end
       begin
         repeat (timeout_cycles) @(posedge vif.PCLK);

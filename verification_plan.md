@@ -75,25 +75,30 @@ the testbench that reports a failure.
 | F7  | Misaligned addresses | `PADDR[1:0] != 0` → `PSLVERR = 1` | Scoreboard `SB-ERR` |
 | F8  | Errored write | An errored write must not change memory | Scoreboard `SB-DATA` on read-back after error traffic |
 | F9  | Errored read | An errored read returns `PRDATA = 0` | Scoreboard `SB-DATA` |
-| F10 | Wait states | Slave may hold `PREADY` low for 0–3 cycles, then must finish | Monitor `MON-P6` (timeout after 8 cycles) |
-| F11 | Signal stability | Address, control and write data stay stable from SETUP to the end of ACCESS | Monitor `MON-P4` |
-| F12 | Phase order | SETUP is always followed by ACCESS; ACCESS only after SETUP; `PENABLE` never high without `PSEL` | Monitor `MON-P1`, `MON-P2`, `MON-P3` |
-| F13 | Read strobes | `PSTRB = 0` during reads | Monitor `MON-P5` |
-| F14 | No unknown outputs | `PREADY`, `PSLVERR`, `PRDATA` are never X/Z at the end of a transfer | Monitor `MON-P7` |
+| F10 | Wait states | Slave may hold `PREADY` low for 0–3 cycles, then must finish | `MON-P6` + `SVA-P6` (timeout after 8 cycles) |
+| F11 | Signal stability | Address, control and write data stay stable from SETUP to the end of ACCESS | `MON-P4` + `SVA-P4` |
+| F12 | Phase order | SETUP is always followed by ACCESS; ACCESS only after SETUP; `PENABLE` never high without `PSEL` | `MON-P1..P3` + `SVA-P1..P3` |
+| F13 | Read strobes | `PSTRB = 0` during reads | `MON-P5` + `SVA-P5` |
+| F14 | No unknown outputs | `PREADY`, `PSLVERR`, `PRDATA` are never X/Z at the end of a transfer | `MON-P7` + `SVA-P7` |
 | F15 | Back-to-back transfers | Transfers with no idle cycles between them work correctly | Scoreboard `SB-DATA` / `SB-ERR` + monitor checks |
 | F16 | Reset during traffic | Reset in the middle of a transfer stream restores reset values; traffic after reset works | Scoreboard (model reset on the monitor's reset marker) |
 
-### Monitor protocol checks (`tb/env/apb_monitor.sv`)
+### Protocol checks: monitor (`tb/env/apb_monitor.sv`) and SVA (`tb/apb_sva.sv`)
 
-| Check | Rule |
-|-------|------|
-| P1 | `PENABLE` must not be high while `PSEL` is low |
-| P2 | An ACCESS phase must follow a SETUP phase (or a waited ACCESS) |
-| P3 | SETUP must be followed by ACCESS in the next cycle |
-| P4 | Address, control and write data must stay stable from SETUP until `PREADY` |
-| P5 | `PSTRB` must be 0 during reads |
-| P6 | `PREADY` must not stay low for more than 8 cycles |
-| P7 | `PREADY`, `PSLVERR`, `PRDATA` must not be X/Z when a transfer ends |
+Every rule is implemented twice: as procedural code in the monitor (`MON-Px`)
+and as a concurrent assertion (`SVA-Px`). The two are written independently, so
+a mistake in one checker is likely to show up as a disagreement with the other.
+All assertions use `@(posedge PCLK) disable iff (!PRESETn)`.
+
+| Check | Rule | SVA property |
+|-------|------|--------------|
+| P1 | `PENABLE` must not be high while `PSEL` is low | `PENABLE \|-> PSEL` |
+| P2 | An ACCESS phase must follow a SETUP phase (or a waited ACCESS) | `access \|-> $past(setup) \|\| $past(access && !PREADY)` |
+| P3 | SETUP must be followed by ACCESS in the next cycle | `setup \|=> access` |
+| P4 | Address, control and write data must stay stable from SETUP until `PREADY` | `access \|-> $stable(PADDR) && $stable(PWRITE) && ...` |
+| P5 | `PSTRB` must be 0 during reads | `(PSEL && !PWRITE) \|-> PSTRB == 0` |
+| P6 | `PREADY` must not stay low for more than 8 cycles | `$rose(PENABLE) \|-> ##[0:8] PREADY` |
+| P7 | `PREADY`, `PSLVERR`, `PRDATA` must not be X/Z when a transfer ends | `transfer_end \|-> !$isunknown(PSLVERR) && ...` |
 
 ---
 
@@ -111,7 +116,7 @@ Tests are in `tb/tests/apb_tests.sv` and are chosen with `+TEST=<name>`.
 | `reset` | 400 random transfers with reset asserted halfway; read the whole map after reset | F3, F16 |
 | `full` | `directed` + `strobe` + `error` (50 each) + `b2b` (300) + `random` (1500) in one run | All except F16 |
 
-The monitor checks (F10–F14) run in **every** test, on every clock cycle.
+The monitor checks and the SVA assertions (F10–F14) run in **every** test, on every clock cycle.
 
 ### Error injection through constraints
 
@@ -143,12 +148,31 @@ Covergroup `apb_cg` in `tb/env/apb_scoreboard.sv`, sampled once per checked tran
 | `x_op_region` | every operation in every region | F4, F6, F7, F9 |
 | `x_region_priv` | every region with and without privilege | F5 |
 
+### SVA scenario coverage (`tb/apb_sva.sv`)
+
+The covergroup counts *transactions*. These SVA sequences check *cycle-level
+bus scenarios* and report `HIT` / `NOT HIT` at the end of the simulation.
+
+| Sequence | Scenario | Features measured |
+|----------|----------|-------------------|
+| `s_wr_no_wait`, `s_rd_no_wait` | SETUP → ACCESS with `PREADY = 1` straight away | F1, F10 |
+| `s_wr_3_wait`, `s_rd_3_wait` | SETUP → 3 cycles of `PREADY = 0` → done (longest wait) | F10, F11 |
+| `s_err_resp` | Transfer ends with `PSLVERR = 1` | F4–F9 |
+| `s_b2b` | Transfer ends and the next SETUP starts in the next cycle | F15 |
+| `s_reset_busy` | `PRESETn` goes low right after a cycle with `PSEL = 1` | F16 (reset test only) |
+
+The Vivado 2022.2 simulator does not support `cover property`, so each
+sequence is written as `assert property (sequence |-> 1'b1)`. That assertion
+cannot fail, and its pass action records the time of the first hit.
+
 ---
 
 ## 6. Bug injection (checking the testbench)
 
-To prove the checks work, 8 bugs can be switched on in the RTL with a compile
-define. Each bug must make at least one test fail.
+To prove the checks work, bugs can be switched on with a compile define:
+8 in the RTL (they break the slave) and 3 in the driver (they break the
+master side of the protocol, which only the protocol checks can see).
+Each bug must make at least one test fail.
 
 | Define | Bug | Feature broken | Expected checker |
 |--------|-----|----------------|------------------|
@@ -156,10 +180,13 @@ define. Each bug must make at least one test fail.
 | `BUG_RO_WRITE`   | Writes to the read-only region are accepted | F4 | `SB-ERR`, `SB-DATA` |
 | `BUG_PRIV_CHECK` | `PPROT[0]` ignored for the privileged region | F5 | `SB-ERR` |
 | `BUG_MISALIGN`   | Misaligned addresses not flagged | F7 | `SB-ERR` |
-| `BUG_DECODE`     | `0xC0` treated as mapped (off by one word) | F6 | `SB-ERR` |
+| `BUG_DECODE`     | `0xC0` treated as mapped (off by one word) | F6 | `SB-ERR` (also `P7`: X read data) |
 | `BUG_ERR_WRITE`  | An errored write still updates memory | F8 | `SB-DATA` |
 | `BUG_RO_INIT`    | Read-only word 40 has a wrong reset value | F3 | `SB-DATA` |
-| `BUG_WAIT_HANG`  | A wait count of 3 never ends (`PREADY` stuck low) | F10 | `MON-P6` |
+| `BUG_WAIT_HANG`  | A wait count of 3 never ends (`PREADY` stuck low) | F10 | `MON-P6`, `SVA-P6` |
+| `TB_BUG_NO_SETUP`    | Driver raises `PENABLE` in the SETUP cycle | F12 | `MON-P2`, `SVA-P2` |
+| `TB_BUG_ADDR_CHANGE` | Driver changes `PADDR` when ACCESS starts | F11 | `MON-P4`, `SVA-P4` |
+| `TB_BUG_READ_STRB`   | Driver drives `PSTRB = 4'hF` on reads | F13 | `MON-P5`, `SVA-P5` |
 
 ---
 
@@ -170,6 +197,7 @@ Verification is complete when all of the following hold:
 1. Every test in section 4 ends with `TEST PASSED` on the clean design.
 2. Functional coverage of `apb_cg` is 100% in the `full` test.
 3. Every bug in section 6 produces `TEST FAILED`.
-4. No monitor protocol errors (P1–P7) are reported on the clean design.
+4. No monitor protocol errors or SVA assertion failures (P1–P7) are reported on the clean design.
+5. Every SVA scenario sequence is `HIT` (the reset scenario in the `reset` test, the others in `full`).
 
 Results are recorded in [README.md](README.md#4-results).

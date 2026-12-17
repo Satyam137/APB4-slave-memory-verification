@@ -1,7 +1,8 @@
 //==============================================================================
 // File        : tb_top.sv
 // Description : Top-level testbench module.
-//   * Generates the clock, instantiates the interface and the DUT
+//   * Generates the clock, instantiates the interface, the DUT and the
+//     SVA checker module (apb_sva)
 //   * Selects the test with the plusarg  +TEST=<name>   (default: random)
 //     names: random | directed | strobe | error | b2b | reset | full
 //==============================================================================
@@ -17,6 +18,22 @@ module tb_top;
   apb_if apb (PCLK);
 
   apb4_slave_mem #(.RANDOM_WAIT(1'b1)) dut (
+    .PCLK    (apb.PCLK),
+    .PRESETn (apb.PRESETn),
+    .PSEL    (apb.PSEL),
+    .PENABLE (apb.PENABLE),
+    .PWRITE  (apb.PWRITE),
+    .PADDR   (apb.PADDR),
+    .PWDATA  (apb.PWDATA),
+    .PSTRB   (apb.PSTRB),
+    .PPROT   (apb.PPROT),
+    .PRDATA  (apb.PRDATA),
+    .PREADY  (apb.PREADY),
+    .PSLVERR (apb.PSLVERR)
+  );
+
+  // SVA protocol assertions + cover properties, watching the same bus
+  apb_sva #(.MAX_WAIT(8)) sva (
     .PCLK    (apb.PCLK),
     .PRESETn (apb.PRESETn),
     .PSEL    (apb.PSEL),

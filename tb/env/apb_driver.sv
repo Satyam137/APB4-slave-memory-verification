@@ -3,6 +3,12 @@
 // Description : APB master BFM. Converts transactions into pin activity:
 //               IDLE -> SETUP (PSEL=1, PENABLE=0) -> ACCESS (PENABLE=1)
 //               -> wait for PREADY -> done.
+//
+// Testbench bug injection (to prove the protocol checks / SVA work).
+// The RTL bugs break the slave; these break the master side of the protocol.
+//   TB_BUG_NO_SETUP    : PENABLE goes high in the SETUP cycle (no SETUP phase)
+//   TB_BUG_ADDR_CHANGE : PADDR changes when ACCESS starts
+//   TB_BUG_READ_STRB   : PSTRB = 4'hF on read transfers
 //==============================================================================
 class apb_driver;
 
@@ -62,16 +68,27 @@ class apb_driver;
 
     // SETUP phase
     vif.PSEL    <= 1'b1;
+`ifdef TB_BUG_NO_SETUP
+    vif.PENABLE <= 1'b1;                                         // TB BUG
+`else
     vif.PENABLE <= 1'b0;
+`endif
     vif.PWRITE  <= tr.op;
     vif.PADDR   <= tr.addr;
     vif.PWDATA  <= (tr.op == APB_WRITE) ? tr.wdata : $urandom;  // junk on reads
+`ifdef TB_BUG_READ_STRB
+    vif.PSTRB   <= (tr.op == APB_WRITE) ? tr.strb : 4'hF;       // TB BUG
+`else
     vif.PSTRB   <= tr.strb;
+`endif
     vif.PPROT   <= tr.prot;
     @(posedge vif.PCLK);
 
     // ACCESS phase: hold everything stable until PREADY
     vif.PENABLE <= 1'b1;
+`ifdef TB_BUG_ADDR_CHANGE
+    vif.PADDR   <= tr.addr ^ 32'h4;                              // TB BUG
+`endif
     @(posedge vif.PCLK);
     while (vif.PREADY !== 1'b1) @(posedge vif.PCLK);
 
