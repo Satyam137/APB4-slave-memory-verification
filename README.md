@@ -31,6 +31,7 @@ apb4_mem_verif/
 │   │   └── apb_env.sv         # Builds/connects components, end-of-test
 │   └── tests/
 │       └── apb_tests.sv       # Base test + 7 tests
+├── verification_plan.md       # Signals, features, checks, tests, coverage
 └── README.md
 ```
 
